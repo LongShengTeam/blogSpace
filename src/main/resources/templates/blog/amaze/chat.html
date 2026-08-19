@@ -18,11 +18,17 @@
             justify-content: center;
             align-items: center;
             height: 100vh;
+            height: 100dvh; /* 移动端动态视口高度，避免地址栏遮挡 */
+            margin: 0;
+            padding: 0;
         }
 
         .chat-container {
             width: 860px;
+            max-width: 100vw;
             height: 640px;
+            max-height: 100vh;
+            max-height: 100dvh;
             background: #f5f5f5;
             display: flex;
             border-radius: 8px;
@@ -424,6 +430,132 @@
             cursor: pointer;
             font-size: 13px;
         }
+
+        /* 移动端：侧边栏返回按钮（默认隐藏，仅窄屏显示） */
+        .sidebar-back {
+            display: none;
+            height: 40px;
+            background: #232323;
+            border-bottom: 1px solid #1a1a1a;
+            color: #07c160;
+            font-size: 15px;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        /* ==================== 移动端响应式优化 ==================== */
+        @media (max-width: 768px) {
+            body {
+                align-items: stretch;
+            }
+
+            .chat-container {
+                width: 100vw;
+                height: 100vh;
+                height: 100dvh;
+                border-radius: 0;
+                box-shadow: none;
+                position: relative;
+            }
+
+            /* 侧边栏在窄屏下变成覆盖层，默认隐藏 */
+            .sidebar {
+                position: absolute;
+                left: 0;
+                top: 0;
+                bottom: 0;
+                width: 82%;
+                max-width: 320px;
+                z-index: 20;
+                transform: translateX(-100%);
+                transition: transform 0.25s ease;
+                box-shadow: 4px 0 20px rgba(0, 0, 0, 0.3);
+            }
+
+            .sidebar.show {
+                transform: translateX(0);
+            }
+
+            .sidebar-back {
+                display: flex;
+            }
+
+            .main {
+                width: 100%;
+            }
+
+            /* 顶部栏在移动端显示菜单按钮 */
+            .chat-header {
+                padding: 0 12px;
+            }
+
+            /* 移动端聊天头部左侧的"用户"按钮 */
+            .menu-btn {
+                display: inline-flex !important;
+            }
+
+            /* 消息气泡移动端更宽 */
+            .message .bubble {
+                max-width: 75%;
+            }
+
+            /* 输入区移动端优化 */
+            .chat-input {
+                padding: 8px 10px;
+                padding-bottom: calc(8px + env(safe-area-inset-bottom));
+            }
+
+            .chat-input textarea {
+                font-size: 16px; /* 防止 iOS 聚焦自动放大 */
+            }
+
+            /* 按钮加大点击区域 */
+            .login-box input,
+            .login-box button {
+                height: 40px;
+                font-size: 16px;
+            }
+
+            .send-btn {
+                height: 40px;
+                width: 84px;
+            }
+
+            /* 视频弹窗移动端全屏 */
+            .video-box {
+                width: 100vw;
+                height: 100vh;
+                height: 100dvh;
+                border-radius: 0;
+            }
+
+            .video-box .local-video {
+                width: 120px;
+                height: 160px;
+                right: 10px;
+                bottom: calc(10px + env(safe-area-inset-bottom));
+            }
+
+            .video-box .video-controls {
+                bottom: calc(20px + env(safe-area-inset-bottom));
+            }
+        }
+
+        /* 桌面端顶部菜单按钮默认隐藏 */
+        .menu-btn {
+            display: none;
+            margin-right: 12px;
+            height: 34px;
+            padding: 0 12px;
+            border: none;
+            border-radius: 4px;
+            background: #e8e8e8;
+            color: #333;
+            font-size: 14px;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>
@@ -437,11 +569,13 @@
         </div>
         <div class="user-list-header">在线用户</div>
         <div class="user-list" id="userList"></div>
+        <div class="sidebar-back" id="sidebarBack">返回聊天</div>
     </div>
 
     <!-- 右侧聊天区 -->
     <div class="main">
         <div class="chat-header">
+            <button class="menu-btn" id="menuBtn">☰ 用户</button>
             <span id="chatTitle">请选择一个用户开始聊天</span>
             <button class="video-btn" id="videoBtn" disabled>视频通话</button>
         </div>
@@ -508,6 +642,9 @@
         var sendBtn = document.getElementById('sendBtn');
         var statusTip = document.getElementById('statusTip');
         var videoBtn = document.getElementById('videoBtn');
+        var menuBtn = document.getElementById('menuBtn');
+        var sidebarEl = document.querySelector('.sidebar');
+        var sidebarBack = document.getElementById('sidebarBack');
 
         var videoOverlay = document.getElementById('videoOverlay');
         var videoBox = document.getElementById('videoBox');
@@ -586,12 +723,20 @@
 
             // 文本消息
             var isSelf = msg.from === myNickname;
-            if (msg.to && !isSelf && msg.to !== myNickname) return;
-            if (msg.to && msg.to !== myNickname) {
-                if (currentTo === msg.from) addMessage(msg.from, msg.content, false);
-            } else if (msg.to === myNickname) {
-                if (currentTo === msg.from) addMessage(msg.from, msg.content, true);
+
+            // 点对点消息（msg.to 非空）
+            if (msg.to) {
+                // 与我无关的私聊，忽略
+                if (msg.to !== myNickname && msg.from !== myNickname) return;
+                // 我发出的消息（后端回显）：当前必须正和 msg.to 聊天才显示
+                if (isSelf) {
+                    if (currentTo === msg.to) addMessage(msg.from, msg.content, true);
+                } else {
+                    // 别人发给我：当前必须正和 msg.from 聊天才显示
+                    if (currentTo === msg.from) addMessage(msg.from, msg.content, false);
+                }
             } else {
+                // 群聊消息：仅在群聊界面显示
                 if (!currentTo) addMessage(msg.from, msg.content, isSelf);
             }
         }
@@ -956,6 +1101,7 @@
                 currentTo = '';
                 switchChat('群聊');
                 renderUserList(users);
+                hideSidebar();
             };
             userListEl.appendChild(group);
 
@@ -971,6 +1117,7 @@
                     currentTo = name;
                     switchChat(name);
                     renderUserList(users);
+                    hideSidebar();
                 };
                 userListEl.appendChild(item);
             });
@@ -1033,6 +1180,17 @@
         };
 
         sendBtn.onclick = sendMessage;
+
+        // 移动端：显示/收起侧边栏
+        menuBtn.onclick = function () {
+            sidebarEl.classList.add('show');
+        };
+        sidebarBack.onclick = function () {
+            sidebarEl.classList.remove('show');
+        };
+        function hideSidebar() {
+            sidebarEl.classList.remove('show');
+        }
 
         inputText.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey) {
