@@ -528,6 +528,7 @@
         var remoteUser = ''; // 当前通话对象
         var isCaller = false; // 是否发起方
         var muted = false;
+        var pendingCandidates = []; // 缓存尚未能 addIceCandidate 的 ICE 候选（解决信令时序竞态）
 
         var colors = ['#07c160', '#4a90d9', '#f39c12', '#e74c3c', '#9b59b6', '#1abc9c', '#e67e22', '#34495e'];
 
@@ -695,6 +696,7 @@
                                 createPeerConnection();
                                 var desc = JSON.parse(msg.content);
                                 peerConnection.setRemoteDescription(new RTCSessionDescription(desc)).then(function () {
+                                    flushPendingCandidates();
                                     return peerConnection.createAnswer();
                                 }).then(function (answer) {
                                     return peerConnection.setLocalDescription(answer);
@@ -708,13 +710,23 @@
                 case 15: // answer
                     if (from === remoteUser && isCaller) {
                         var ansDesc = JSON.parse(msg.content);
-                        peerConnection.setRemoteDescription(new RTCSessionDescription(ansDesc));
+                        peerConnection.setRemoteDescription(new RTCSessionDescription(ansDesc)).then(function () {
+                            flushPendingCandidates();
+                        });
                     }
                     break;
                 case 16: // ICE
-                    if (from === remoteUser && peerConnection) {
+                    if (from === remoteUser) {
                         var candidate = JSON.parse(msg.content);
-                        peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+                        if (peerConnection && peerConnection.remoteDescription) {
+                            peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(function (e) {
+                                console.warn('[ICE] addIceCandidate 失败:', e.message);
+                            });
+                        } else {
+                            // 连接或远端描述尚未就绪，先缓存，稍后 flush
+                            pendingCandidates.push(candidate);
+                            console.log('[ICE] 缓存候选（连接尚未就绪），当前缓存数:', pendingCandidates.length);
+                        }
                     }
                     break;
             }
@@ -876,6 +888,20 @@
             peerConnection.onicegatheringstatechange = function () {
                 console.log('[ICE] 收集状态:', peerConnection.iceGatheringState);
             };
+
+            // 若有缓存的 ICE 候选且远端描述已就绪，则 flush
+            flushPendingCandidates();
+        }
+
+        function flushPendingCandidates() {
+            if (!peerConnection || !peerConnection.remoteDescription || pendingCandidates.length === 0) return;
+            var list = pendingCandidates.splice(0, pendingCandidates.length);
+            console.log('[ICE] flush 缓存候选，共', list.length, '个');
+            list.forEach(function (candidate) {
+                peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(function (e) {
+                    console.warn('[ICE] flush addIceCandidate 失败:', e.message);
+                });
+            });
         }
 
         function showVideoBox(name) {
