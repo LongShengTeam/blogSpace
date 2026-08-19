@@ -802,7 +802,12 @@
                     { urls: 'stun:stun1.l.google.com:19302' },
                     { urls: 'stun:stun2.l.google.com:19302' },
                     { urls: 'stun:stun3.l.google.com:19302' },
-                    { urls: 'stun:stun4.l.google.com:19302' }
+                    { urls: 'stun:stun4.l.google.com:19302' },
+                    {
+                        urls: 'turn:123.56.13.226:3478',
+                        username: 'webrtc',
+                        credential: '123456'
+                    }
                 ]
             });
 
@@ -816,13 +821,60 @@
             // 远端流
             peerConnection.ontrack = function (event) {
                 remoteVideo.srcObject = event.streams[0];
+                console.log('[ICE] 收到远端媒体流');
             };
 
             // ICE 候选
             peerConnection.onicecandidate = function (event) {
                 if (event.candidate) {
+                    var cand = event.candidate;
+                    var type = cand.type; // host / srflx / prflx / relay
+                    var proto = cand.protocol; // udp / tcp
+                    console.log('[ICE] 收集到候选 candidate:', JSON.stringify({
+                        type: type,
+                        protocol: proto,
+                        address: cand.address,
+                        port: cand.port,
+                        candidate: cand.candidate
+                    }));
+                    if (type === 'relay') {
+                        console.log('%c[ICE] ★ 这是 TURN 中继候选（relay），说明 TURN 服务器可用，4G/严格NAT 场景会走它', 'color:#07c160;font-weight:bold;');
+                    } else if (type === 'srflx') {
+                        console.log('[ICE] 这是 STUN 打洞候选（srflx），公网地址:', cand.address + ':' + cand.port);
+                    }
                     sendSignal(16, remoteUser, JSON.stringify(event.candidate));
+                } else {
+                    console.log('[ICE] 候选收集完成（gathering complete）');
                 }
+            };
+
+            // ICE 连接状态
+            peerConnection.oniceconnectionstatechange = function () {
+                console.log('[ICE] 连接状态变化:', peerConnection.iceConnectionState);
+                if (peerConnection.iceConnectionState === 'connected') {
+                    // 打印最终选中的连接类型
+                    peerConnection.getStats().then(function (stats) {
+                        stats.forEach(function (report) {
+                            if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) {
+                                var local = stats.get(report.localCandidateId);
+                                var remote = stats.get(report.remoteCandidateId);
+                                console.log('%c[ICE] ===== 最终选中的连接方式 =====', 'color:#f39c12;font-weight:bold;');
+                                console.log('  本地候选类型: ' + (local && local.candidateType) + '  (' + (local && local.address) + ':' + (local && local.port) + ')');
+                                console.log('  远端候选类型: ' + (remote && remote.candidateType) + '  (' + (remote && remote.address) + ':' + (remote && remote.port) + ')');
+                                if (remote && remote.candidateType === 'relay') {
+                                    console.log('%c  结论：媒体流走了 TURN 中继 ✅', 'color:#07c160;font-weight:bold;');
+                                } else {
+                                    console.log('%c  结论：P2P 直连（未走 TURN）', 'color:#4a90d9;font-weight:bold;');
+                                }
+                            }
+                        });
+                    });
+                }
+            };
+
+            // ICE 收集状态
+            peerConnection.onicegatheringstatechange = function () {
+                console.log('[ICE] 收集状态:', peerConnection.iceGatheringState);
             };
         }
 
