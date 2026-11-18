@@ -14,7 +14,7 @@ import org.springframework.stereotype.Controller;
 @Controller
 @Slf4j
 public class TaskController {
-    @Scheduled(cron = "* 0/4 0,9,18,19,20,21,22,23 ? * MON-FRI")
+//    @Scheduled(cron = "* 0/4 0,9,18,19,20,21,22,23 ? * MON-FRI")
 //    @Scheduled(cron = "* * 0,9,10,18,19,20,21,22,23 ? * MON-FRI")
     public void test() {
         log.info("test");
