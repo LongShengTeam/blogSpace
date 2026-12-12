@@ -629,6 +629,17 @@
         }
         var WS_URL = resolveWsUrl();
 
+        // ===== AI聊天机器人配置 =====
+        // Flask 机器人服务地址：默认同域 5000 端口，可用 ?botApi= 覆盖（如走 nginx 反代 /api/chat）
+        function resolveBotApi() {
+            var params = new URLSearchParams(location.search);
+            if (params.get('botApi')) return params.get('botApi');
+            return location.protocol + '//' + location.hostname + ':5000/api/chat';
+        }
+        var BOT_API = resolveBotApi();
+        var BOT_NAME = 'AI助手'; // 与服务端 BOT_NAME 保持一致
+        var botTyping = false;
+
         var socket = null;
         var myNickname = '';
         var currentTo = ''; // 当前聊天对象，空表示群聊
@@ -1105,6 +1116,28 @@
             };
             userListEl.appendChild(group);
 
+            // AI助手：默认机器人，始终在线（不依赖 WebSocket 用户列表）
+            var bot = document.createElement('div');
+            bot.className = 'user-item' + (currentTo === BOT_NAME ? ' active' : '');
+            bot.innerHTML =
+                '<div class="avatar" style="background:#9b59b6;">机</div>' +
+                '<div class="name">' + BOT_NAME + ' <span style="font-size:11px;color:#07c160;">· 在线</span></div>';
+            bot.onclick = function () {
+                currentTo = BOT_NAME;
+                // 未登录也能和机器人聊天：给个默认昵称并启用输入区
+                if (!myNickname) {
+                    myNickname = (nicknameInput.value.trim() || '访客' + Math.floor(Math.random() * 9000 + 1000));
+                    nicknameInput.value = myNickname;
+                    loginBtn.disabled = true;
+                    nicknameInput.disabled = true;
+                    statusTip.textContent = '仅机器人对话（未连接聊天室）';
+                }
+                switchChat(BOT_NAME);
+                renderUserList(users);
+                hideSidebar();
+            };
+            userListEl.appendChild(bot);
+
             users.forEach(function (name) {
                 if (name === myNickname) return;
                 var item = document.createElement('div');
@@ -1127,9 +1160,13 @@
             chatTitle.textContent = name;
             chatMessages.innerHTML = '';
             inputText.disabled = false;
-            sendBtn.disabled = false;
-            videoBtn.disabled = (name === '群聊');
-            addSystemMsg('正在与 ' + name + ' 聊天');
+            sendBtn.disabled = botTyping;
+            videoBtn.disabled = (name === '群聊' || name === BOT_NAME);
+            if (name === BOT_NAME) {
+                addSystemMsg('你正在与 AI助手（小助）聊天，它会自动回复你');
+            } else {
+                addSystemMsg('正在与 ' + name + ' 聊天');
+            }
         }
 
         function addMessage(from, content, isSelf) {
@@ -1151,9 +1188,80 @@
             chatMessages.scrollTop = chatMessages.scrollHeight;
         }
 
+        /* ==================== AI聊天机器人 ==================== */
+
+        // 调用 Flask 机器人接口，返回 Promise<回复文本>
+        function askBot(message) {
+            return fetch(BOT_API, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: message, user: myNickname || '匿名' })
+            }).then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            }).then(function (data) {
+                if (!data.ok) throw new Error(data.reply || '机器人返回异常');
+                return data.reply;
+            });
+        }
+
+        function setBotTyping(on) {
+            botTyping = on;
+            sendBtn.disabled = on;
+            if (on) {
+                addSystemMsg(BOT_NAME + ' 正在输入…');
+            }
+        }
+
+        // 私聊机器人：本地显示自己的消息，调用接口后显示机器人回复
+        function sendToBot(content) {
+            addMessage(myNickname, content, true);
+            inputText.value = '';
+            inputText.focus();
+            setBotTyping(true);
+            askBot(content).then(function (reply) {
+                setBotTyping(false);
+                addMessage(BOT_NAME, reply, false);
+            }).catch(function (err) {
+                setBotTyping(false);
+                addMessage(BOT_NAME, '（机器人连接失败：' + err.message + '，请确认服务已启动）', false);
+            });
+        }
+
+        // 群聊里 @机器人：把提问广播给群里，同时让机器人回复也广播给所有人
+        function sendGroupMention(content) {
+            socket.send(JSON.stringify({
+                type: 1, from: myNickname, to: '', content: content, timestamp: Date.now()
+            }));
+            inputText.value = '';
+            inputText.focus();
+            askBot(content).then(function (reply) {
+                // 以机器人身份广播回复，群里所有人都能看到
+                socket.send(JSON.stringify({
+                    type: 1, from: BOT_NAME, to: '', content: reply, timestamp: Date.now()
+                }));
+            }).catch(function (err) {
+                addSystemMsg(BOT_NAME + ' 回复失败：' + err.message);
+            });
+        }
+
         function sendMessage() {
             var content = inputText.value.trim();
-            if (!content || !socket || socket.readyState !== WebSocket.OPEN) return;
+            if (!content || botTyping) return;
+
+            // 私聊 AI助手：走 Flask HTTP，不经过 WebSocket
+            if (currentTo === BOT_NAME) {
+                sendToBot(content);
+                return;
+            }
+            if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+            // 群聊中 @AI助手：触发机器人回复并广播
+            if (!currentTo && content.indexOf('@' + BOT_NAME) >= 0) {
+                sendGroupMention(content);
+                return;
+            }
+
             socket.send(JSON.stringify({
                 type: 1,
                 from: myNickname,
@@ -1212,6 +1320,9 @@
             });
             muteBtn.textContent = muted ? '取消静音' : '静音';
         };
+
+        // ===== 初始化：页面加载即显示「群聊 + AI助手」，无需等 WebSocket 在线列表 =====
+        renderUserList([]);
     })();
 </script>
 </body>
