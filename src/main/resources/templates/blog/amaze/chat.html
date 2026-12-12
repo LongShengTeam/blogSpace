@@ -624,8 +624,8 @@
             }
             var wsProtocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
             var port = params.get('wsPort') || '9000';
-            // return wsProtocol + location.hostname + ':' + port + '/ws';
-            return wsProtocol + location.hostname  + '/ws';
+            return wsProtocol + location.hostname + ':' + port + '/ws';
+            // return wsProtocol + location.hostname  + '/ws';
         }
         var WS_URL = resolveWsUrl();
 
